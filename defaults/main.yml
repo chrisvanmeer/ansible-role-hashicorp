@@ -28,5 +28,28 @@ hashicorp_apt_keyring_dir: /usr/share/keyrings
 # Path to the de-armored HashiCorp GPG keyring on APT-based systems.
 hashicorp_apt_keyring_path: "{{ hashicorp_apt_keyring_dir }}/hashicorp-archive-keyring.gpg"
 
-# URL of the HashiCorp APT/RPM GPG signing key.
+# URL of the HashiCorp APT GPG signing key.
 hashicorp_gpg_key_url: https://apt.releases.hashicorp.com/gpg
+
+# URL of the HashiCorp RPM GPG signing key.
+hashicorp_rpm_gpg_key_url: https://rpm.releases.hashicorp.com/gpg
+
+# Fingerprint of the current HashiCorp Linux package signing key. The role
+# downloads the signing key and verifies it against the trusted fingerprints
+# below before trusting it, so a key rotation is picked up automatically
+# instead of breaking.
+hashicorp_gpg_key_fingerprint: D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+
+# Trusted HashiCorp Linux signing key fingerprints. The role accepts a
+# downloaded key when its fingerprint is in this list, so you can pin both
+# the current key and any previous key(s) during (or after) a rotation.
+# May be a single fingerprint string or a list. The list below is correct
+# as of HCSEC-2026-33 (rotation on September 10th 2026).
+hashicorp_gpg_key_fingerprints:
+  - "{{ hashicorp_gpg_key_fingerprint }}"
+  - 798AEC654E5C15428C8E42EEAA16FCBCA621E701
+
+# Revoked HashiCorp RPM signing keys (short key IDs) to remove from the RPM
+# database so the current key can be imported cleanly.
+hashicorp_rpm_revoked_keys:
+  - a621e701

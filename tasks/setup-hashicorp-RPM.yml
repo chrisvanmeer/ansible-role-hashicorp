@@ -1,0 +1,39 @@
+---
+- name: "Ensure prerequisite packages are present."
+  ansible.builtin.dnf:
+    name:
+      - gnupg2
+    state: present
+
+- name: "Ensure the HashiCorp repository is present."
+  ansible.builtin.get_url:
+    url: "{{ hashicorp_rpm_repo_url }}"
+    dest: /etc/yum.repos.d/hashicorp.repo
+    owner: root
+    group: root
+    mode: "0644"
+    force: true
+
+- name: "Download and verify the HashiCorp RPM signing key."
+  ansible.builtin.include_tasks: hashicorp-gpg-key.yml
+  vars:
+    hashicorp_gpg_key_source_url: "{{ hashicorp_rpm_gpg_key_url }}"
+
+- name: "Remove the revoked HashiCorp RPM signing keys."
+  ansible.builtin.rpm_key:
+    state: absent
+    key: "{{ item }}"
+  loop: "{{ hashicorp_rpm_revoked_keys }}"
+
+- name: "Ensure the temporary GPG key file is removed."
+  ansible.builtin.file:
+    path: /tmp/hashicorp-archive-keyring.asc
+    state: absent
+
+- name: "Ensure requested HashiCorp packages are present."
+  ansible.builtin.dnf:
+    name: "{{ item.name }}{{ ('-' ~ item.version ~ '*') if item.version | default('latest') != 'latest' else '' }}"
+    state: present
+  loop: "{{ hashicorp_products }}"
+  loop_control:
+    label: "{{ item.name }}{{ (' (' ~ item.version ~ ')') if item.version is defined else '' }}"

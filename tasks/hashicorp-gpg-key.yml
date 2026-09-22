@@ -1,0 +1,40 @@
+---
+- name: "Ensure the HashiCorp signing key is downloaded."
+  ansible.builtin.get_url:
+    url: "{{ hashicorp_gpg_key_source_url }}"
+    dest: /tmp/hashicorp-archive-keyring.asc
+    mode: "0644"
+    force: true
+  register: hashicorp_gpg_download
+
+- name: "Read the fingerprint of the downloaded key."
+  ansible.builtin.command:
+    cmd: >-
+      gpg --batch --with-colons --show-keys
+      /tmp/hashicorp-archive-keyring.asc
+  register: hashicorp_gpg_key_info
+  changed_when: false
+
+- name: "Extract the fingerprint of the downloaded key."
+  ansible.builtin.set_fact:
+    hashicorp_gpg_actual_fingerprint: "{{ hashicorp_gpg_key_info.stdout | regex_search('fpr:::::::::([0-9A-F]+):', '\\1') | first | default('') }}"
+
+- name: "Normalize the trusted key fingerprints."
+  ansible.builtin.set_fact:
+    hashicorp_gpg_trusted: "{{ [hashicorp_gpg_key_fingerprints] if hashicorp_gpg_key_fingerprints is string else hashicorp_gpg_key_fingerprints }}"
+
+- name: "Normalize the trusted key fingerprints uppercase, colon/space stripped."
+  ansible.builtin.set_fact:
+    hashicorp_gpg_key_fingerprints_norm: "{{ hashicorp_gpg_trusted | map('upper') | map('regex_replace', '[ :]', '') | list }}"
+
+- name: "Assert the downloaded signing key is trusted."
+  ansible.builtin.assert:
+    that:
+      - hashicorp_gpg_actual_fingerprint in hashicorp_gpg_key_fingerprints_norm
+    fail_msg: >-
+      The downloaded HashiCorp signing key ({{ hashicorp_gpg_actual_fingerprint }})
+      is not in the trusted fingerprint list and was NOT accepted.
+      Trusted fingerprints: {{ hashicorp_gpg_key_fingerprints_norm | join(', ') }}.
+      If this is a legitimate key rotation, add the new fingerprint to
+      hashicorp_gpg_key_fingerprints (see HCSEC-2026-33).
+    quiet: true

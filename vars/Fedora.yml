@@ -1,4 +1,7 @@
 ---
 # Loaded specifically for Fedora, which ships its own repository path
 # and is therefore matched before the generic RedHat os_family file.
-hashicorp_task_file: setup-hashicorp-Fedora.yml
+hashicorp_task_file: setup-hashicorp-RPM.yml
+
+# URL of the HashiCorp RPM .repo file for this distribution family.
+hashicorp_rpm_repo_url: https://rpm.releases.hashicorp.com/fedora/hashicorp.repo

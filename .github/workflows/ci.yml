@@ -1,0 +1,328 @@
+---
+name: CI
+
+"on":
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ansible-lint and yamllint
+        run: pip install ansible-core ansible-lint yamllint
+
+      - name: Run yamllint
+        run: yamllint .
+
+      - name: Run ansible-lint
+        run: ansible-lint
+
+  functional-test:
+    name: "${{ matrix.name }}"
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    container:
+      image: "${{ matrix.image }}"
+      options: --cap-add=IPC_LOCK
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Ubuntu 26.04"
+            image: "ubuntu:26.04"
+            family: debian
+          - name: "Debian 13"
+            image: "debian:13"
+            family: debian
+          - name: "Fedora 44"
+            image: "fedora:44"
+            family: redhat
+          - name: "Rocky Linux 10"
+            image: "rockylinux/rockylinux:10"
+            family: redhat
+          - name: "AlmaLinux 10"
+            image: "almalinux:10"
+            family: redhat
+
+    steps:
+      - name: Check out the role
+        uses: actions/checkout@v7
+        with:
+          path: roles/chrisvanmeer.hashicorp
+
+      - name: Install Ansible (Debian/Ubuntu)
+        if: matrix.family == 'debian'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 python3-pip python3-apt ca-certificates curl gnupg
+          pip3 install --break-system-packages ansible-core || pip3 install ansible-core
+
+      - name: Install Ansible (Fedora/EL)
+        if: matrix.family == 'redhat'
+        run: |
+          dnf install -y python3 python3-pip ca-certificates curl which
+          pip3 install ansible-core
+
+      - name: Run the example playbook from the README
+        env:
+          ANSIBLE_ROLES_PATH: "${{ github.workspace }}/roles"
+        run: >-
+          ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml
+          --inventory localhost,
+          --connection local
+          --extra-vars ansible_become=false
+          -v
+
+      - name: Verify the requested products were actually installed
+        run: |
+          set -euo pipefail
+          terraform version | grep -F "1.15.8"
+          vault version | grep -F "2.0.4"
+          consul version | grep -F "2.0.3"
+
+  functional-test-arm64:
+    name: "Ubuntu 26.04 (arm64)"
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the role
+        uses: actions/checkout@v7
+        with:
+          path: roles/chrisvanmeer.hashicorp
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Run the example playbook on an arm64 container
+        run: |
+          docker run \
+            --rm \
+            --platform linux/arm64 \
+            --cap-add=IPC_LOCK \
+            -v "${{ github.workspace }}":/workspace \
+            -w /workspace \
+            -e ANSIBLE_ROLES_PATH=/workspace/roles \
+            ubuntu:26.04 \
+            bash -c '
+            set -euo pipefail
+            apt-get update
+            apt-get install -y --no-install-recommends python3 python3-pip python3-apt ca-certificates curl gnupg
+            pip3 install --break-system-packages ansible-core || pip3 install ansible-core
+            ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml \
+              --inventory localhost, \
+              --connection local \
+              --extra-vars ansible_become=false \
+              -v
+            terraform version | grep -F "1.15.8"
+            vault version | grep -F "2.0.4"
+            consul version | grep -F "2.0.3"
+            '
+
+  functional-test-rpm-arm64:
+    name: "Rocky Linux 10 (arm64)"
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the role
+        uses: actions/checkout@v7
+        with:
+          path: roles/chrisvanmeer.hashicorp
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Run the example playbook on an arm64 container (RPM branch)
+        run: |
+          docker run \
+            --rm \
+            --platform linux/arm64 \
+            --cap-add=IPC_LOCK \
+            -v "${{ github.workspace }}":/workspace \
+            -w /workspace \
+            -e ANSIBLE_ROLES_PATH=/workspace/roles \
+            rockylinux/rockylinux:10 \
+            bash -c '
+            set -euo pipefail
+            dnf install -y python3 python3-pip ca-certificates curl which
+            pip3 install ansible-core
+            ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml \
+              --inventory localhost, \
+              --connection local \
+              --extra-vars ansible_become=false \
+              -v
+            terraform version | grep -F "1.15.8"
+            vault version | grep -F "2.0.4"
+            consul version | grep -F "2.0.3"
+            rpm -q gpg-pubkey-ca026560
+            if rpm -q gpg-pubkey-a621e701 >/dev/null 2>&1; then
+              echo "ERROR: revoked key gpg-pubkey-a621e701 is still installed" >&2
+              exit 1
+            fi
+            if ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml \
+                 --inventory localhost, \
+                 --connection local \
+                 --extra-vars ansible_become=false \
+                 --extra-vars "hashicorp_gpg_key_fingerprints=[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]" \
+                 >/tmp/bad-rpm.log 2>&1; then
+              echo "ERROR: untrusted RPM signing key was NOT rejected" >&2
+              exit 1
+            elif grep -q "not in the trusted fingerprint list" /tmp/bad-rpm.log; then
+              echo "OK: untrusted RPM signing key was rejected"
+            else
+              echo "ERROR: unexpected failure" >&2
+              exit 1
+            fi
+            '
+
+  signing-key-behaviour:
+    name: "Signing key behaviour (single string, fail-closed, self-heal)"
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    container:
+      image: "debian:13"
+      options: --cap-add=IPC_LOCK
+    steps:
+      - name: Check out the role
+        uses: actions/checkout@v7
+        with:
+          path: roles/chrisvanmeer.hashicorp
+
+      - name: Install Ansible
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 python3-pip python3-apt ca-certificates curl gnupg
+          pip3 install --break-system-packages ansible-core || pip3 install ansible-core
+
+      - name: Install with a single-string trusted fingerprint
+        env:
+          ANSIBLE_ROLES_PATH: "${{ github.workspace }}/roles"
+        run: >-
+          ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml
+          --inventory localhost,
+          --connection local
+          --extra-vars ansible_become=false
+          --extra-vars hashicorp_gpg_key_fingerprints=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+
+      - name: Untrusted fingerprint must fail closed
+        env:
+          ANSIBLE_ROLES_PATH: "${{ github.workspace }}/roles"
+        run: |
+          set -euo pipefail
+          if ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml \
+               --inventory localhost, \
+               --connection local \
+               --extra-vars ansible_become=false \
+               --extra-vars hashicorp_gpg_key_fingerprints=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
+               >/tmp/bad.log 2>&1; then
+            echo "ERROR: untrusted key was NOT rejected" >&2
+            exit 1
+          elif grep -q "not in the trusted fingerprint list" /tmp/bad.log; then
+            echo "OK: untrusted key was rejected"
+          else
+            echo "ERROR: unexpected failure" >&2
+            exit 1
+          fi
+
+      - name: Keyring self-heal (replace bogus keyring with the verified key)
+        env:
+          ANSIBLE_ROLES_PATH: "${{ github.workspace }}/roles"
+        run: |
+          set -euo pipefail
+          GNUPGHOME=$(mktemp -d)
+          gpg --batch --no-tty --pinentry-mode loopback --passphrase "" \
+            --quick-gen-key "Role CI <ci@example.com>" rsa2048 sign 1d
+          rm -f /usr/share/keyrings/hashicorp-archive-keyring.gpg
+          gpg --batch --no-tty --pinentry-mode loopback \
+            --output /usr/share/keyrings/hashicorp-archive-keyring.gpg --export
+          rm -rf "$GNUPGHOME"
+          ansible-playbook roles/chrisvanmeer.hashicorp/tests/test.yml \
+            --inventory localhost, --connection local --extra-vars ansible_become=false
+          gpg --no-default-keyring \
+            --keyring /usr/share/keyrings/hashicorp-archive-keyring.gpg \
+            --list-keys | grep -q D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+          echo "OK: keyring self-healed with the verified key"
+
+  release:
+    name: "Publish to GitHub and Ansible Galaxy"
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - lint
+      - functional-test
+      - functional-test-arm64
+      - functional-test-rpm-arm64
+      - signing-key-behaviour
+    runs-on: ubuntu-latest
+    env:
+      GALAXY_API_KEY: "${{ secrets.GALAXY_API_KEY }}"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ansible-core (provides ansible-galaxy)
+        run: pip install ansible-core
+
+      - name: Validate the release tag
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Tag ${GITHUB_REF_NAME} is not a valid vX.Y.Z release tag." && exit 1 ;;
+          esac
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "GitHub release ${GITHUB_REF_NAME} already exists; skipping."
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
+            echo "Created GitHub release ${GITHUB_REF_NAME}."
+          fi
+
+      - name: Ensure GALAXY_API_KEY is configured
+        run: |
+          set -euo pipefail
+          test -n "${GALAXY_API_KEY}" || { echo "The GALAXY_API_KEY secret is not set; configure it under repo settings -> secrets." && exit 1; }
+
+      - name: Import the role into Ansible Galaxy
+        run: |
+          set -euo pipefail
+          ansible-galaxy role import \
+            --api-key "${GALAXY_API_KEY}" \
+            --branch "${GITHUB_REF_NAME}" \
+            --role-name hashicorp \
+            chrisvanmeer ansible-role-hashicorp
+          echo "Galaxy import for ${GITHUB_REF_NAME} succeeded."
+
+      - name: Report links
+        run: |
+          echo "GitHub release : https://github.com/${{ github.repository }}/releases/tag/${GITHUB_REF_NAME}"
+          echo "Galaxy role    : https://galaxy.ansible.com/ui/standalone/roles/chrisvanmeer/hashicorp/"
+          echo "Install with   : ansible-galaxy role install chrisvanmeer.hashicorp"

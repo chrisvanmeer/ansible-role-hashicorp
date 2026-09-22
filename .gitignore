@@ -1,0 +1,16 @@
+# ansible-lint cache and role discovery artifacts
+.ansible/
+
+# Ansible
+*.retry
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Editors
+.idea/
+.vscode/

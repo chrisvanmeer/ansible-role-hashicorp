@@ -1,3 +1,6 @@
 ---
 # Loaded for the RedHat family (RHEL, CentOS, Rocky Linux, AlmaLinux, ...).
-hashicorp_task_file: setup-hashicorp-RedHat.yml
+hashicorp_task_file: setup-hashicorp-RPM.yml
+
+# URL of the HashiCorp RPM .repo file for this distribution family.
+hashicorp_rpm_repo_url: https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
