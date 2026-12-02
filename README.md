@@ -20,7 +20,7 @@ you want via `hashicorp_products`.
 
 ## Requirements
 
-- Ansible >= 2.14
+- ansible-core >= 2.14 (>= 2.15 to install products on Debian or Ubuntu)
 - A supported target OS (see below)
 
 ## Continuous integration
